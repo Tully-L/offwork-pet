@@ -54,3 +54,8 @@ public struct DemoClock: Sendable {
         38 + calendar.component(.minute, from: virtualNow) % 8
     }
 }
+
+extension AppConfig {
+    /// 演示模式把「快下班」窗口缩到 3 分钟，60 倍速下几秒内就能看完三种状态。
+    public static let demoSoonWindow = 3 * 60
+}

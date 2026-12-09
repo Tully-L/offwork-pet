@@ -167,5 +167,25 @@ check(!StateTransition.shouldNotify(from: nil, to: .off), "启动即 off 不发"
 check(!StateTransition.shouldNotify(from: .off, to: .off), "off→off 不发")
 check(!StateTransition.shouldNotify(from: .working, to: .soon), "working→soon 不发")
 
+
+// MARK: 演示模式的 soon 窗口（缩短为 3 分钟，才能从 17:25 看到 working→soon→off）
+let demoSchedule = WorkSchedule(start: TimeOfDay(hour: 9, minute: 0), end: TimeOfDay(hour: 17, minute: 30),
+                                soonWindow: AppConfig.demoSoonWindow, calendar: cal)
+checkEq(demoSchedule.state(at: wed(17, 25)), .working, "演示 17:25 working")
+checkEq(demoSchedule.state(at: wed(17, 27)), .soon, "演示 17:27 soon")
+checkEq(demoSchedule.state(at: wed(17, 30)), .off, "演示 17:30 off")
+
+// MARK: 统计落盘
+let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("offwork-test-\(UUID().uuidString)")
+let store = StatsStore(directory: tmpDir)
+checkEq(store.load(day: "2026-12-09"), SlackStats(day: "2026-12-09"), "无文件时返回空统计")
+let saved = SlackStats(day: "2026-12-09", sampledSeconds: 42, slackSeconds: 7)
+check((try? store.save(saved)) != nil, "保存成功（自动建目录）")
+checkEq(store.load(day: "2026-12-09"), saved, "重启后读回续算")
+check(FileManager.default.fileExists(atPath: tmpDir.appendingPathComponent("stats-2026-12-09.json").path), "文件名正确")
+try? "坏数据".write(to: tmpDir.appendingPathComponent("stats-2026-12-08.json"), atomically: true, encoding: .utf8)
+checkEq(store.load(day: "2026-12-08"), SlackStats(day: "2026-12-08"), "坏文件回退为空统计")
+try? FileManager.default.removeItem(at: tmpDir)
+
 print("OffworkCoreTests: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
