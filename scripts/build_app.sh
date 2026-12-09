@@ -3,9 +3,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-echo "[build] 1/4 swift build -c release"
-swift build -c release --product OffworkPet
-BIN="$(swift build -c release --show-bin-path)/OffworkPet"
+echo "[build] 1/4 swift build -c release（arm64 + x86_64）"
+swift build -c release --triple arm64-apple-macosx13.0 --product OffworkPet
+swift build -c release --triple x86_64-apple-macosx13.0 --product OffworkPet
+mkdir -p .build/universal
+BIN=.build/universal/OffworkPet
+lipo -create -output "$BIN" .build/arm64-apple-macosx/release/OffworkPet .build/x86_64-apple-macosx/release/OffworkPet
 
 APP=dist/OffworkPet.app
 echo "[build] 2/4 拼装 $APP"
@@ -39,4 +42,10 @@ cp Resources/*.png "$APP/Contents/Resources/"
 echo "[build] 4/4 ad-hoc codesign"
 codesign --force --deep --sign - "$APP"
 codesign --verify --verbose "$APP"
+lipo -archs "$APP/Contents/MacOS/OffworkPet"
+if [ "${1:-}" = "--zip" ]; then
+    rm -f dist/OffworkPet.zip
+    ditto -c -k --keepParent "$APP" dist/OffworkPet.zip
+    echo "[build] 打包：dist/OffworkPet.zip"
+fi
 echo "[build] 完成：$APP"
