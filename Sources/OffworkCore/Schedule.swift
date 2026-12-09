@@ -145,12 +145,12 @@ public struct WorkSchedule: Sendable {
         return base
     }
 
-    /// 是否在上班时段内（摸鱼指数只在这段时间采样）。
+    /// 是否在上班时段内（摸鱼指数只在这段时间采样；午饭时间离开电脑不算摸鱼）。
     public func isWithinWorkHours(_ now: Date) -> Bool {
         guard isWorkday(now) else { return false }
         let b = boundaries
         let t = secondsOfDay(now)
-        return t >= b.start && t < b.end
+        return t >= b.start && t < b.end && !(t >= b.lunchStart && t < b.lunchEnd)
     }
 
     /// 气泡大字。

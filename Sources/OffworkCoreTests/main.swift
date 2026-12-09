@@ -142,6 +142,10 @@ check(!schedule.isWithinWorkHours(wed(8, 59, 59)), "08:59:59 不在上班时段"
 check(schedule.isWithinWorkHours(wed(17, 29, 59)), "17:29:59 在上班时段")
 check(!schedule.isWithinWorkHours(wed(17, 30)), "17:30 不在上班时段")
 check(!schedule.isWithinWorkHours(at(2026, 12, 12, 10, 0)), "周六不在上班时段")
+check(!schedule.isWithinWorkHours(wed(12, 0)), "午饭 12:00 不采样摸鱼")
+check(!schedule.isWithinWorkHours(wed(11, 30)), "午饭开始 11:30 不采样摸鱼")
+check(schedule.isWithinWorkHours(wed(11, 29, 59)), "11:29:59 仍在上班时段")
+check(schedule.isWithinWorkHours(wed(13, 30)), "午饭结束 13:30 回到上班时段")
 checkEq(formatHMS(59), "00:00:59", "formatHMS 59")
 checkEq(formatHMS(100 * 3600), "100:00:00", "formatHMS 超 99 小时")
 
