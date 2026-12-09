@@ -1,4 +1,5 @@
 import AppKit
+import OffworkCore
 import QuartzCore
 
 /// 透明、无边框、置顶、不抢焦点的悬浮窗。
@@ -80,6 +81,7 @@ final class BubbleView: NSView {
 /// 窗口内容：气泡 + 宠物图（带呼吸浮动）。
 final class PetContentView: NSView {
     static let petSize: CGFloat = 160
+    static let petMaxWidth: CGFloat = 260
     static let bubbleHeight: CGFloat = 96
     static let width: CGFloat = 280
 
@@ -103,6 +105,15 @@ final class PetContentView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     static var totalSize: NSSize { NSSize(width: width, height: bubbleHeight + 8 + petSize + 8) }
+
+    /// 按图片实际宽高比放进 petMaxWidth x petSize 的框，水平居中、底部对齐。
+    func setPetImage(_ image: NSImage?) {
+        imageView.image = image
+        let fit = image.map { fitSize(width: $0.size.width, height: $0.size.height,
+                                      maxWidth: Self.petMaxWidth, maxHeight: Self.petSize) }
+            ?? FitSize(width: Self.petSize, height: Self.petSize)
+        imageView.frame = NSRect(x: (Self.width - fit.width) / 2, y: 4, width: fit.width, height: fit.height)
+    }
 
     func startBreathing() {
         guard let layer = imageView.layer else { return }

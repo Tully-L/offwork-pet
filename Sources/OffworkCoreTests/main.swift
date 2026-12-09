@@ -51,21 +51,90 @@ check(!AppConfig.demoSettings(environment: ["OFFWORK_DEMO": "0"]).enabled, "OFFW
 checkEq(AppConfig.demoSettings(environment: ["OFFWORK_DEMO": "1", "OFFWORK_FAKE_NOW": "xx"]).startTime,
         TimeOfDay(hour: 17, minute: 25), "OFFWORK_FAKE_NOW 坏值回退")
 
-// MARK: 状态判定（含边界）
-checkEq(schedule.state(at: wed(10, 0)), .working, "10:00 上班中")
-checkEq(schedule.state(at: wed(8, 0)), .working, "08:00 上班前也算 working")
-checkEq(schedule.state(at: wed(16, 59, 59)), .working, "16:59:59 working")
-checkEq(schedule.state(at: wed(17, 0, 0)), .soon, "17:00:00 进入 soon")
-checkEq(schedule.state(at: wed(17, 29, 59)), .soon, "17:29:59 soon")
-checkEq(schedule.state(at: wed(17, 30, 0)), .off, "17:30:00 off")
-checkEq(schedule.state(at: wed(23, 0)), .off, "23:00 off")
-checkEq(schedule.state(at: at(2026, 12, 12, 10, 0)), .off, "周六 off")
-checkEq(schedule.state(at: at(2026, 12, 13, 17, 0)), .off, "周日 off")
+// MARK: 7 个时间状态（默认 09:00 上班、11:30 午饭、13:30 午饭结束、16:00 犯困结束、17:30 下班）
+checkEq(schedule.state(at: wed(8, 0)), .morning, "08:00 上班前算 morning")
+checkEq(schedule.state(at: wed(9, 0)), .morning, "09:00 morning")
+checkEq(schedule.state(at: wed(11, 29, 59)), .morning, "11:29:59 morning")
+checkEq(schedule.state(at: wed(11, 30)), .lunch, "11:30 lunch")
+checkEq(schedule.state(at: wed(13, 29, 59)), .lunch, "13:29:59 lunch")
+checkEq(schedule.state(at: wed(13, 30)), .sleepy, "13:30 sleepy")
+checkEq(schedule.state(at: wed(15, 59, 59)), .sleepy, "15:59:59 sleepy")
+checkEq(schedule.state(at: wed(16, 0)), .revive, "16:00 revive")
+checkEq(schedule.state(at: wed(16, 59, 59)), .revive, "16:59:59 revive")
+checkEq(schedule.state(at: wed(17, 0)), .countdown, "17:00 countdown")
+checkEq(schedule.state(at: wed(17, 29, 59)), .countdown, "17:29:59 countdown")
+checkEq(schedule.state(at: wed(17, 30)), .offwork, "17:30 offwork")
+checkEq(schedule.state(at: wed(17, 44, 59), idleSeconds: 0), .offwork, "下班 15 分钟内在用电脑仍是 offwork")
+checkEq(schedule.state(at: wed(17, 45), idleSeconds: 0), .overtime, "下班满 15 分钟还在操作 overtime")
+checkEq(schedule.state(at: wed(20, 0), idleSeconds: 179), .overtime, "3 分钟内有操作 overtime")
+checkEq(schedule.state(at: wed(20, 0), idleSeconds: 180), .offwork, "空闲满 3 分钟 offwork")
+checkEq(schedule.state(at: wed(20, 0)), .offwork, "不给空闲时长默认 offwork")
+checkEq(schedule.state(at: at(2026, 12, 12, 10, 0)), .offwork, "周六 offwork")
+checkEq(schedule.state(at: at(2026, 12, 13, 21, 0), idleSeconds: 0), .offwork, "周日晚上用电脑也不算加班")
 check(!schedule.isWorkday(at(2026, 12, 12, 10, 0)), "周六非工作日")
 check(schedule.isWorkday(wed(10, 0)), "周三工作日")
+checkEq(PetState.allCases.count, 8, "共 8 个状态")
+checkEq(PetState.allCases.map(\.imageName), ["pet_morning", "pet_lunch", "pet_sleepy", "pet_revive", "pet_countdown",
+                                             "pet_offwork", "pet_overtime", "pet_slacking"], "图片文件名")
+
+// MARK: 摸鱼状态优先级
+checkEq(schedule.state(at: wed(10, 0), slackAppFront: true), .slacking, "上午摸鱼 slacking")
+checkEq(schedule.state(at: wed(12, 0), slackAppFront: true), .slacking, "午饭时间开微信也算 slacking")
+checkEq(schedule.state(at: wed(17, 10), slackAppFront: true), .slacking, "countdown 被摸鱼覆盖")
+checkEq(schedule.state(at: wed(17, 35), idleSeconds: 0, slackAppFront: true), .offwork, "摸鱼不覆盖 offwork")
+checkEq(schedule.state(at: wed(19, 0), idleSeconds: 0, slackAppFront: true), .overtime, "摸鱼不覆盖 overtime")
+checkEq(schedule.state(at: wed(8, 0), slackAppFront: true), .morning, "上班前刷微信不算摸鱼")
+checkEq(schedule.state(at: at(2026, 12, 12, 10, 0), slackAppFront: true), .offwork, "周末刷微信不算摸鱼")
+
+// MARK: 下班时间变化，revive/countdown 跟着变
 let s18 = WorkSchedule(start: TimeOfDay(hour: 9, minute: 0), end: TimeOfDay(hour: 18, minute: 0), calendar: cal)
-checkEq(s18.state(at: wed(17, 29, 59)), .working, "18:00 下班时 17:29:59 working")
-checkEq(s18.state(at: wed(17, 30, 0)), .soon, "18:00 下班时 17:30 soon")
+checkEq(s18.state(at: wed(17, 29, 59)), .revive, "18:00 下班时 17:29:59 revive")
+checkEq(s18.state(at: wed(17, 30)), .countdown, "18:00 下班时 17:30 countdown")
+checkEq(s18.state(at: wed(18, 0)), .offwork, "18:00 下班时 18:00 offwork")
+checkEq(s18.state(at: wed(18, 15), idleSeconds: 0), .overtime, "18:00 下班时 18:15 overtime")
+
+// MARK: 区间重叠 / 倒挂按时间顺序截断，不崩溃
+let s16 = WorkSchedule(start: TimeOfDay(hour: 9, minute: 0), end: TimeOfDay(hour: 16, minute: 0), calendar: cal)
+checkEq(s16.state(at: wed(15, 29, 59)), .sleepy, "16:00 下班：15:29:59 sleepy")
+checkEq(s16.state(at: wed(15, 30)), .countdown, "16:00 下班：15:30 countdown（revive 被挤掉）")
+checkEq(s16.state(at: wed(16, 0)), .offwork, "16:00 下班：16:00 offwork")
+let b16 = s16.boundaries
+check(b16.start <= b16.lunchStart && b16.lunchStart <= b16.lunchEnd && b16.lunchEnd <= b16.sleepyEnd
+      && b16.sleepyEnd <= b16.countdownStart && b16.countdownStart <= b16.end, "16:00 下班边界单调")
+let s12 = WorkSchedule(start: TimeOfDay(hour: 9, minute: 0), end: TimeOfDay(hour: 12, minute: 0), calendar: cal)
+checkEq(s12.state(at: wed(11, 29)), .morning, "12:00 下班：11:29 morning")
+checkEq(s12.state(at: wed(11, 30)), .countdown, "12:00 下班：11:30 直接 countdown")
+let sInv = WorkSchedule(start: TimeOfDay(hour: 9, minute: 0), end: TimeOfDay(hour: 17, minute: 30),
+                        lunchStart: TimeOfDay(hour: 14, minute: 0), lunchEnd: TimeOfDay(hour: 12, minute: 0),
+                        sleepyEnd: TimeOfDay(hour: 10, minute: 0), calendar: cal)
+checkEq(sInv.state(at: wed(13, 0)), .morning, "午饭倒挂：13:00 仍 morning")
+checkEq(sInv.state(at: wed(14, 0)), .revive, "午饭倒挂：14:00 lunch/sleepy 为空，直接 revive")
+let sEarly = WorkSchedule(start: TimeOfDay(hour: 9, minute: 0), end: TimeOfDay(hour: 8, minute: 0), calendar: cal)
+checkEq(sEarly.state(at: wed(8, 30)), .morning, "下班早于上班：上班前 morning")
+checkEq(sEarly.state(at: wed(9, 5)), .offwork, "下班早于上班：上班后即 offwork")
+let sCustom = WorkSchedule(start: TimeOfDay(hour: 9, minute: 0), end: TimeOfDay(hour: 18, minute: 30),
+                           lunchStart: TimeOfDay(hour: 12, minute: 0), lunchEnd: TimeOfDay(hour: 13, minute: 0),
+                           sleepyEnd: TimeOfDay(hour: 15, minute: 0), calendar: cal)
+checkEq(sCustom.state(at: wed(11, 45)), .morning, "自定义午饭 12:00：11:45 morning")
+checkEq(sCustom.state(at: wed(12, 30)), .lunch, "自定义午饭：12:30 lunch")
+checkEq(sCustom.state(at: wed(13, 0)), .sleepy, "自定义午饭结束 13:00 sleepy")
+checkEq(sCustom.state(at: wed(15, 0)), .revive, "自定义犯困结束 15:00 revive")
+checkEq(sCustom.state(at: wed(18, 0)), .countdown, "18:30 下班 18:00 countdown")
+
+// MARK: 配置读取（UserDefaults 键）
+let cfg: [String: String] = ["lunchStart": "12:00", "lunchEnd": "13:00", "sleepyEnd": "坏值", "offTime": "18:30"]
+let fromCfg = AppConfig.schedule(lookup: { cfg[$0] }, calendar: cal)
+checkEq(fromCfg.lunchStart, TimeOfDay(hour: 12, minute: 0), "配置午饭开始")
+checkEq(fromCfg.lunchEnd, TimeOfDay(hour: 13, minute: 0), "配置午饭结束")
+checkEq(fromCfg.sleepyEnd, TimeOfDay(hour: 16, minute: 0), "犯困结束坏值回退 16:00")
+checkEq(fromCfg.end, TimeOfDay(hour: 18, minute: 30), "配置下班")
+checkEq(fromCfg.start, TimeOfDay(hour: 9, minute: 0), "上班默认")
+checkEq(fromCfg.countdownWindow, 30 * 60, "默认倒计时窗口 30 分钟")
+let defCfg = AppConfig.schedule(lookup: { _ in nil }, calendar: cal)
+checkEq([defCfg.lunchStart, defCfg.lunchEnd, defCfg.sleepyEnd],
+        [TimeOfDay(hour: 11, minute: 30), TimeOfDay(hour: 13, minute: 30), TimeOfDay(hour: 16, minute: 0)], "默认 11:30/13:30/16:00")
+checkEq([AppConfig.lunchStartKey, AppConfig.lunchEndKey, AppConfig.sleepyEndKey, AppConfig.clickThroughKey],
+        ["lunchStart", "lunchEnd", "sleepyEnd", "clickThrough"], "UserDefaults 键名")
 
 // MARK: 上班时段
 check(schedule.isWithinWorkHours(wed(9, 0)), "09:00 在上班时段")
@@ -73,21 +142,8 @@ check(!schedule.isWithinWorkHours(wed(8, 59, 59)), "08:59:59 不在上班时段"
 check(schedule.isWithinWorkHours(wed(17, 29, 59)), "17:29:59 在上班时段")
 check(!schedule.isWithinWorkHours(wed(17, 30)), "17:30 不在上班时段")
 check(!schedule.isWithinWorkHours(at(2026, 12, 12, 10, 0)), "周六不在上班时段")
-
-// MARK: 倒计时格式
-checkEq(formatHMS(0), "00:00:00", "formatHMS 0")
 checkEq(formatHMS(59), "00:00:59", "formatHMS 59")
-checkEq(formatHMS(3661), "01:01:01", "formatHMS 3661")
-checkEq(formatHMS(-5), "00:00:00", "formatHMS 负数归零")
 checkEq(formatHMS(100 * 3600), "100:00:00", "formatHMS 超 99 小时")
-checkEq(schedule.secondsUntilOff(wed(17, 29, 50)), 10, "17:29:50 剩 10 秒")
-checkEq(schedule.headline(at: wed(17, 29, 50)), "距离下班还有 00:00:10", "倒计时文案")
-checkEq(schedule.headline(at: wed(9, 0)), "距离下班还有 08:30:00", "09:00 倒计时")
-checkEq(schedule.headline(at: wed(17, 30)), "下班了！快跑！", "off 大字")
-checkEq(schedule.headline(at: at(2026, 12, 12, 10, 0)), "今天不上班", "周末大字")
-checkEq(schedule.detailLine(at: wed(18, 35, 20)), "已下班 01:05", "已下班时长 HH:MM")
-checkEq(schedule.detailLine(at: at(2026, 12, 12, 10, 0)), "今天不上班", "周末小字")
-check(schedule.detailLine(at: wed(10, 0)) == nil, "上班中无额外小字")
 
 // MARK: 摸鱼统计
 var st = SlackStats(day: SlackStats.dayKey(wed(10, 0), calendar: cal))
@@ -139,41 +195,103 @@ check(det.isSlacking(bundleId: "com.apple.Terminal", name: "Terminal", idleSecon
 check(det.isSlacking(bundleId: "com.tencent.qq", name: "QQ", idleSeconds: 0), "QQ 前台算摸鱼")
 
 // MARK: 台词
-for state in [PetState.working, .soon, .off] {
+for state in PetState.allCases {
     check(Quotes.lines(for: state).count >= 5, "\(state) 至少 5 句台词")
 }
-checkEq(Quotes.pick(for: .working, at: wed(10, 0, 0)), Quotes.pick(for: .working, at: wed(10, 0, 59)), "同一分钟同一句")
-check(Quotes.pick(for: .working, at: wed(10, 0, 0)) != Quotes.pick(for: .working, at: wed(10, 1, 0)), "下一分钟换一句")
-check(Quotes.lines(for: .soon).contains(Quotes.pick(for: .soon, at: wed(17, 10))), "soon 台词来自 soon 列表")
+checkEq(Quotes.lines(for: .morning).first, "人在工位，魂在被窝", "morning 首句")
+checkEq(Quotes.lines(for: .lunch).first, "干饭不积极，思想有问题", "lunch 首句")
+checkEq(Quotes.lines(for: .sleepy).first, "我没睡，我在思考", "sleepy 首句")
+checkEq(Quotes.lines(for: .revive).first, "再撑一下，胜利在望", "revive 首句")
+checkEq(Quotes.lines(for: .countdown).first, "最后 {m} 分钟，谁也别叫我", "countdown 首句模板")
+checkEq(Quotes.lines(for: .offwork).first, "下班！别找我！", "offwork 首句")
+checkEq(Quotes.lines(for: .overtime).first, "我是谁，我在哪", "overtime 首句")
+checkEq(Quotes.lines(for: .slacking).first, "摸鱼中，勿扰", "slacking 首句")
+check(Quotes.lines(for: .countdown).allSatisfy { $0.contains("{m}") }, "countdown 每句都带剩余分钟")
+// 找到 countdown 首句所在的分钟
+let firstMinute = Date(timeIntervalSince1970: 0)
+checkEq(Quotes.pick(for: .countdown, at: firstMinute, minutesLeft: 12), "最后 12 分钟，谁也别叫我", "{m} 替换成剩余分钟")
+check(!Quotes.pick(for: .countdown, at: wed(17, 10), minutesLeft: 20).contains("{m}"), "替换后不残留 {m}")
+checkEq(Quotes.pick(for: .morning, at: wed(10, 0, 0)), Quotes.pick(for: .morning, at: wed(10, 0, 59)), "同一分钟同一句")
+check(Quotes.pick(for: .morning, at: wed(10, 0, 0)) != Quotes.pick(for: .morning, at: wed(10, 1, 0)), "下一分钟换一句")
+let emojiFree = PetState.allCases.flatMap { Quotes.lines(for: $0) }.allSatisfy { line in
+    !line.unicodeScalars.contains { $0.properties.isEmojiPresentation }
+}
+check(emojiFree, "台词不带 emoji")
 
-// MARK: 演示时钟
+// MARK: 倒计时 / 大字
+checkEq(formatHMS(0), "00:00:00", "formatHMS 0")
+checkEq(formatHMS(3661), "01:01:01", "formatHMS 3661")
+checkEq(formatHMS(-5), "00:00:00", "formatHMS 负数归零")
+checkEq(schedule.secondsUntilOff(wed(17, 29, 50)), 10, "17:29:50 剩 10 秒")
+checkEq(schedule.minutesUntilOff(wed(17, 29, 50)), 1, "剩 10 秒向上取整为 1 分钟")
+checkEq(schedule.minutesUntilOff(wed(17, 12)), 18, "17:12 剩 18 分钟")
+checkEq(schedule.minutesUntilOff(wed(18, 0)), 0, "下班后剩 0 分钟")
+checkEq(schedule.headline(for: .countdown, at: wed(17, 29, 50)), "距离下班还有 00:00:10", "倒计时文案")
+checkEq(schedule.headline(for: .morning, at: wed(9, 0)), "距离下班还有 08:30:00", "09:00 倒计时")
+checkEq(schedule.headline(for: .slacking, at: wed(10, 0)), "距离下班还有 07:30:00", "摸鱼时也显示倒计时")
+checkEq(schedule.headline(for: .offwork, at: wed(17, 30)), "下班了！快跑！", "offwork 大字")
+checkEq(schedule.headline(for: .overtime, at: wed(19, 5, 30)), "已加班 01:35:30", "overtime 大字")
+checkEq(schedule.headline(for: .offwork, at: at(2026, 12, 12, 10, 0)), "今天不上班", "周末大字")
+checkEq(schedule.detailLine(for: .offwork, at: wed(17, 35, 20)), "已下班 00:05", "已下班时长 HH:MM")
+check(schedule.detailLine(for: .offwork, at: at(2026, 12, 12, 10, 0)) == nil, "周末无小字")
+check(schedule.detailLine(for: .morning, at: wed(10, 0)) == nil, "上班中无额外小字")
+
+// MARK: 通知：只在进入 offwork 那一刻发
+check(StateTransition.shouldNotify(from: .countdown, to: .offwork), "countdown→offwork 发通知")
+check(StateTransition.shouldNotify(from: .slacking, to: .offwork), "slacking→offwork 发通知")
+check(!StateTransition.shouldNotify(from: nil, to: .offwork), "启动即 offwork 不发")
+check(!StateTransition.shouldNotify(from: .offwork, to: .offwork), "offwork→offwork 不发")
+check(!StateTransition.shouldNotify(from: .overtime, to: .offwork), "加班后离开 overtime→offwork 不再发")
+check(!StateTransition.shouldNotify(from: .offwork, to: .overtime), "offwork→overtime 不发")
+check(!StateTransition.shouldNotify(from: .revive, to: .countdown), "revive→countdown 不发")
+
+// MARK: 演示时钟（原 OFFWORK_DEMO，倒计时窗口缩为 3 分钟）
 let realStart = wed(22, 0)
 let clock = DemoClock(startTime: TimeOfDay(hour: 17, minute: 25), realNow: realStart, calendar: cal)
 checkEq(clock.now(real: realStart), wed(17, 25), "演示起点 17:25:00")
 checkEq(clock.now(real: realStart.addingTimeInterval(5)), wed(17, 30), "60 倍速：真实 5 秒 = 虚拟 5 分钟")
-checkEq(schedule.state(at: clock.now(real: realStart)), .soon, "演示起点 soon")
-checkEq(schedule.state(at: clock.now(real: realStart.addingTimeInterval(5))), .off, "演示 5 秒后 off")
 let satClock = DemoClock(startTime: TimeOfDay(hour: 17, minute: 25), realNow: at(2026, 12, 12, 22, 0), calendar: cal)
 checkEq(satClock.now(real: at(2026, 12, 12, 22, 0)), at(2026, 12, 11, 17, 25), "周末演示回退到周五")
-let workClock = DemoClock(startTime: TimeOfDay(hour: 16, minute: 0), realNow: realStart, calendar: cal)
-checkEq(schedule.state(at: workClock.now(real: realStart)), .working, "演示 16:00 起点 working")
 let di = DemoClock.demoSlackIndex(virtualNow: wed(17, 25), calendar: cal)
 check(di >= 0 && di <= 100, "演示摸鱼指数在 0-100")
-
-// MARK: 状态切换通知判定
-check(StateTransition.shouldNotify(from: .soon, to: .off), "soon→off 发通知")
-check(StateTransition.shouldNotify(from: .working, to: .off), "working→off 发通知")
-check(!StateTransition.shouldNotify(from: nil, to: .off), "启动即 off 不发")
-check(!StateTransition.shouldNotify(from: .off, to: .off), "off→off 不发")
-check(!StateTransition.shouldNotify(from: .working, to: .soon), "working→soon 不发")
-
-
-// MARK: 演示模式的 soon 窗口（缩短为 3 分钟，才能从 17:25 看到 working→soon→off）
 let demoSchedule = WorkSchedule(start: TimeOfDay(hour: 9, minute: 0), end: TimeOfDay(hour: 17, minute: 30),
-                                soonWindow: AppConfig.demoSoonWindow, calendar: cal)
-checkEq(demoSchedule.state(at: wed(17, 25)), .working, "演示 17:25 working")
-checkEq(demoSchedule.state(at: wed(17, 27)), .soon, "演示 17:27 soon")
-checkEq(demoSchedule.state(at: wed(17, 30)), .off, "演示 17:30 off")
+                                countdownWindow: AppConfig.demoCountdownWindow, calendar: cal)
+checkEq(demoSchedule.state(at: wed(17, 25)), .revive, "演示 17:25 revive")
+checkEq(demoSchedule.state(at: wed(17, 27)), .countdown, "演示 17:27 countdown")
+checkEq(demoSchedule.state(at: wed(17, 30)), .offwork, "演示 17:30 offwork")
+
+// MARK: 演示巡游 OFFWORK_DEMO_TOUR
+check(AppConfig.demoTourEnabled(environment: ["OFFWORK_DEMO_TOUR": "1"]), "OFFWORK_DEMO_TOUR=1 开启巡游")
+check(!AppConfig.demoTourEnabled(environment: [:]), "无变量不开巡游")
+check(!AppConfig.demoTourEnabled(environment: ["OFFWORK_DEMO": "1"]), "OFFWORK_DEMO 不等于巡游")
+checkEq(DemoTour.order, [.morning, .lunch, .sleepy, .revive, .slacking, .countdown, .offwork, .overtime], "巡游顺序")
+checkEq(DemoTour.stepSeconds, 4, "每 4 秒切换")
+let tourStart = wed(22, 0)
+var seen: [PetState] = []
+for i in 0..<8 {
+    let f = DemoTour.frame(elapsed: Double(i) * 4 + 1, realStart: tourStart, schedule: schedule)
+    seen.append(f.state)
+    let natural = schedule.state(at: f.virtualNow, idleSeconds: 0, slackAppFront: f.state == .slacking)
+    checkEq(natural, f.state, "巡游 \(f.state) 的虚拟时间与状态一致")
+    checkEq(SlackStats.dayKey(f.virtualNow, calendar: cal), "2026-12-09", "巡游虚拟时间落在当天")
+}
+checkEq(seen, DemoTour.order, "8 步覆盖 8 个状态")
+checkEq(DemoTour.frame(elapsed: 32.5, realStart: tourStart, schedule: schedule).state, .morning, "32 秒后循环回 morning")
+checkEq(DemoTour.frame(elapsed: 3.99, realStart: tourStart, schedule: schedule).state, .morning, "3.99 秒仍是 morning")
+let cdFrame = DemoTour.frame(elapsed: 20, realStart: tourStart, schedule: schedule)
+checkEq(cdFrame.state, .countdown, "第 6 步 countdown")
+checkEq(schedule.minutesUntilOff(cdFrame.virtualNow), 18, "巡游 countdown 剩 18 分钟")
+let cdLater = DemoTour.frame(elapsed: 23, realStart: tourStart, schedule: schedule)
+checkEq(cdLater.virtualNow.timeIntervalSince(cdFrame.virtualNow), 3, "巡游步内虚拟时间随真实时间走")
+let satTour = DemoTour.frame(elapsed: 0, realStart: at(2026, 12, 12, 22, 0), schedule: schedule)
+checkEq(SlackStats.dayKey(satTour.virtualNow, calendar: cal), "2026-12-11", "周末巡游回退到周五")
+checkEq(DemoTour.frame(elapsed: 0, realStart: tourStart, schedule: s16).state, .morning, "16:00 下班也能巡游")
+
+// MARK: 图片按实际宽高比缩放
+checkEq(fitSize(width: 512, height: 512, maxWidth: 240, maxHeight: 160), FitSize(width: 160, height: 160), "方图")
+checkEq(fitSize(width: 1024, height: 512, maxWidth: 240, maxHeight: 160), FitSize(width: 240, height: 120), "横图按宽缩")
+checkEq(fitSize(width: 300, height: 600, maxWidth: 240, maxHeight: 160), FitSize(width: 80, height: 160), "竖图按高缩")
+checkEq(fitSize(width: 0, height: 0, maxWidth: 240, maxHeight: 160), FitSize(width: 0, height: 0), "空图不除零")
 
 // MARK: 统计落盘
 let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("offwork-test-\(UUID().uuidString)")

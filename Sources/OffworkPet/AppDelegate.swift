@@ -9,6 +9,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let detector = SlackDetector()
     private let store = StatsStore(directory: StatsStore.defaultDirectory())
     private let demoSettings = AppConfig.demoSettings(environment: ProcessInfo.processInfo.environment)
+    private let tourEnabled = AppConfig.demoTourEnabled(environment: ProcessInfo.processInfo.environment)
+    private var tourStart: Date?
+    private var tourNotified = false
 
     private var panel: PetPanel!
     private var content: PetContentView!
@@ -24,13 +27,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: 生命周期
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        log("启动，演示模式=\(demoSettings.enabled) 起始=\(demoSettings.startTime)")
+        log("启动，演示模式=\(demoSettings.enabled) 起始=\(demoSettings.startTime) 巡游=\(tourEnabled)")
         stats = store.load(day: SlackStats.dayKey(Date(), calendar: calendar))
         loadImages()
         buildPanel()
         buildStatusItem()
         requestNotificationPermission()
-        if demoSettings.enabled { setDemo(true) }
+        if tourEnabled { tourStart = Date() } else if demoSettings.enabled { setDemo(true) }
         tick()
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common)
@@ -47,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         content = PetContentView(frame: NSRect(origin: .zero, size: size))
         panel.contentView = content
         panel.moveToBottomRight()
+        applyClickThrough()
         panel.orderFrontRegardless()
         content.startBreathing()
         log("窗口已显示 frame=\(panel.frame)")
@@ -72,6 +76,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                  current: startTime.hhmm, action: #selector(pickStart(_:))))
         menu.addItem(timeSubmenu(title: "下班时间", options: AppConfig.offTimeOptions,
                                  current: offTime.hhmm, action: #selector(pickOff(_:))))
+        menu.addItem(.separator())
+
+        let lock = NSMenuItem(title: "锁定位置（鼠标点穿）", action: #selector(toggleClickThrough), keyEquivalent: "")
+        lock.target = self
+        lock.state = clickThrough ? .on : .off
+        menu.addItem(lock)
         menu.addItem(.separator())
 
         let demo = NSMenuItem(title: "演示模式（60 倍速）", action: #selector(toggleDemo), keyEquivalent: "")
@@ -118,7 +128,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rebuildMenu(); tick()
     }
 
-    @objc private func toggleDemo() { setDemo(demoClock == nil); tick() }
+    @objc private func toggleDemo() { tourStart = nil; setDemo(demoClock == nil); tick() }
+
+    @objc private func toggleClickThrough() {
+        defaults.set(!clickThrough, forKey: AppConfig.clickThroughKey)
+        applyClickThrough()
+        rebuildMenu()
+    }
+
+    private var clickThrough: Bool { defaults.bool(forKey: AppConfig.clickThroughKey) }
+
+    /// 锁定时整窗忽略鼠标（点穿到下面的窗口），解锁后可拖动。
+    private func applyClickThrough() {
+        panel.ignoresMouseEvents = clickThrough
+        log("鼠标点穿 \(clickThrough ? "开启" : "关闭")")
+    }
 
     @objc private func quit() { NSApp.terminate(nil) }
 
@@ -136,36 +160,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func tick() {
         let realNow = Date()
-        let now = demoClock?.now(real: realNow) ?? realNow
-        let schedule = WorkSchedule(start: startTime, end: offTime,
-                                    soonWindow: demoClock == nil ? 30 * 60 : AppConfig.demoSoonWindow,
-                                    calendar: calendar)
-        let state = schedule.state(at: now)
-
-        if StateTransition.shouldNotify(from: lastState, to: state) { notifyOffwork() }
-        if state != lastState { log("状态 \(lastState?.rawValue ?? "-") -> \(state.rawValue) @ \(now)") }
-        lastState = state
-
+        let schedule = AppConfig.schedule(lookup: { self.defaults.string(forKey: $0) },
+                                          countdownWindow: demoClock == nil ? 30 * 60 : AppConfig.demoCountdownWindow,
+                                          calendar: calendar)
+        let now: Date
+        let state: PetState
         let slackIndex: Int
-        if demoClock != nil {
+        if let tourStart {
+            let frame = DemoTour.frame(elapsed: realNow.timeIntervalSince(tourStart), realStart: tourStart, schedule: schedule)
+            now = frame.virtualNow
+            state = frame.state
             slackIndex = DemoClock.demoSlackIndex(virtualNow: now, calendar: calendar)
         } else {
-            sample(now: now, schedule: schedule)
-            slackIndex = stats.indexPercent
+            now = demoClock?.now(real: realNow) ?? realNow
+            let front = NSWorkspace.shared.frontmostApplication
+            let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+            let slackFront = detector.isSlackApp(bundleId: front?.bundleIdentifier, name: front?.localizedName)
+            // 演示模式下按「人在用电脑」处理，方便看到 overtime
+            state = schedule.state(at: now, idleSeconds: demoClock == nil ? idle : 0, slackAppFront: slackFront)
+            if demoClock != nil {
+                slackIndex = DemoClock.demoSlackIndex(virtualNow: now, calendar: calendar)
+            } else {
+                sample(now: now, schedule: schedule, frontBundleId: front?.bundleIdentifier,
+                       frontName: front?.localizedName, idle: idle)
+                slackIndex = stats.indexPercent
+            }
         }
+
+        if StateTransition.shouldNotify(from: lastState, to: state) {
+            // 巡游每 32 秒进一次 offwork，只通知一次
+            if tourStart == nil || !tourNotified { notifyOffwork() }
+            if tourStart != nil { tourNotified = true }
+        }
+        if state != lastState { log("状态 \(lastState?.rawValue ?? "-") -> \(state.rawValue) @ \(now)") }
+        lastState = state
         render(state: state, now: now, schedule: schedule, slackIndex: slackIndex)
     }
 
-    private func sample(now: Date, schedule: WorkSchedule) {
+    private func sample(now: Date, schedule: WorkSchedule, frontBundleId: String?, frontName: String?, idle: Double) {
         let oldDay = stats.day
         if SlackStats.dayKey(now, calendar: calendar) != oldDay {
             saveStats()
             stats = store.load(day: SlackStats.dayKey(now, calendar: calendar))
         }
         guard schedule.isWithinWorkHours(now) else { return }
-        let front = NSWorkspace.shared.frontmostApplication
-        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
-        let slacking = detector.isSlacking(bundleId: front?.bundleIdentifier, name: front?.localizedName, idleSeconds: idle)
+        let slacking = detector.isSlacking(bundleId: frontBundleId, name: frontName, idleSeconds: idle)
         stats.record(isSlacking: slacking, at: now, calendar: calendar)
         unsavedSamples += 1
         if unsavedSamples >= 10 { saveStats() }
@@ -173,22 +212,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func render(state: PetState, now: Date, schedule: WorkSchedule, slackIndex: Int) {
         let bubble = content.bubble
-        let headline = schedule.headline(at: now)
+        let headline = schedule.headline(for: state, at: now)
         bubble.headline.stringValue = headline
-        let detail = schedule.detailLine(at: now)
+        let detail = schedule.detailLine(for: state, at: now)
         bubble.detail.stringValue = detail ?? ""
         bubble.detail.isHidden = detail == nil || detail == headline
         bubble.slack.stringValue = "今日摸鱼指数 \(slackIndex)%"
-        bubble.quote.stringValue = Quotes.pick(for: state, at: now)
-        if content.imageView.image !== images[state] { content.imageView.image = images[state] }
-        statusItem.button?.title = state == .off ? "" : " " + formatHMS(schedule.secondsUntilOff(now))
+        bubble.quote.stringValue = Quotes.pick(for: state, at: now, minutesLeft: schedule.minutesUntilOff(now))
+        if content.imageView.image !== images[state] { content.setPetImage(images[state]) }
+        let showCountdown = schedule.isWorkday(now) && state != .offwork && state != .overtime
+        statusItem.button?.title = showCountdown ? " " + formatHMS(schedule.secondsUntilOff(now)) : ""
     }
 
     // MARK: 资源、统计、通知
 
     private func loadImages() {
         for state in PetState.allCases {
-            let name = "pet_\(state.rawValue)"
+            let name = state.imageName
             if let url = Bundle.main.url(forResource: name, withExtension: "png"), let img = NSImage(contentsOf: url) {
                 images[state] = img
                 continue
@@ -201,7 +241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 log("缺少图片 \(name).png")
             }
         }
-        log("已加载图片 \(images.count)/3")
+        log("已加载图片 \(images.count)/\(PetState.allCases.count)")
     }
 
     private func saveStats() {
@@ -221,7 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard notificationsAvailable else { return }
         let c = UNMutableNotificationContent()
         c.title = "下班了！快跑！"
-        c.body = Quotes.pick(for: .off, at: Date())
+        c.body = Quotes.pick(for: .offwork, at: Date())
         c.sound = .default
         let req = UNNotificationRequest(identifier: "offwork-\(UUID().uuidString)", content: c, trigger: nil)
         UNUserNotificationCenter.current().add(req) { _ in }
