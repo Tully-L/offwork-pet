@@ -21,6 +21,12 @@ final class PetPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
+    /// 换尺寸时保持右下角不动。
+    func resize(to size: NSSize) {
+        let f = frame
+        setFrame(NSRect(x: f.maxX - size.width, y: f.minY, width: size.width, height: size.height), display: true)
+    }
+
     /// 放到主屏右下角（留出边距）。
     func moveToBottomRight(margin: CGFloat = 24) {
         guard let screen = NSScreen.main else { return }
@@ -37,30 +43,37 @@ final class DragView: NSView {
 
 /// 圆角半透明白底气泡。
 final class BubbleView: NSView {
-    let headline = BubbleView.label(size: 17, weight: .bold)
-    let detail = BubbleView.label(size: 12, weight: .medium)
-    let slack = BubbleView.label(size: 12, weight: .regular)
-    let quote = BubbleView.label(size: 12, weight: .regular)
+    let headline: NSTextField
+    let detail: NSTextField
+    let slack: NSTextField
+    let quote: NSTextField
+    let compact: Bool
 
-    override init(frame: NSRect) {
+    init(frame: NSRect, layout: PetLayout) {
+        let body = CGFloat(layout.bodyFont)
+        headline = BubbleView.label(size: CGFloat(layout.headlineFont), weight: .bold)
+        detail = BubbleView.label(size: body, weight: .medium)
+        slack = BubbleView.label(size: body, weight: .regular)
+        quote = BubbleView.label(size: body, weight: .regular)
+        compact = layout.compact
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = NSColor.white.withAlphaComponent(0.88).cgColor
-        layer?.cornerRadius = 14
+        layer?.cornerRadius = compact ? 10 : 14
         layer?.borderColor = NSColor.black.withAlphaComponent(0.08).cgColor
         layer?.borderWidth = 1
-        let stack = NSStackView(views: [headline, detail, slack, quote])
+        let stack = NSStackView(views: compact ? [headline] : [headline, detail, slack, quote])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 4
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: compact ? 8 : 12),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: compact ? -8 : -12),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
-        headline.font = .monospacedDigitSystemFont(ofSize: 17, weight: .bold)
+        headline.font = .monospacedDigitSystemFont(ofSize: CGFloat(layout.headlineFont), weight: .bold)
         slack.textColor = NSColor.black.withAlphaComponent(0.65)
         quote.textColor = NSColor.black.withAlphaComponent(0.75)
         detail.textColor = NSColor.systemRed
@@ -80,18 +93,20 @@ final class BubbleView: NSView {
 
 /// 窗口内容：气泡 + 宠物图（带呼吸浮动）。
 final class PetContentView: NSView {
-    static let petSize: CGFloat = 160
-    static let petMaxWidth: CGFloat = 260
-    static let bubbleHeight: CGFloat = 96
-    static let width: CGFloat = 280
-
+    let layout: PetLayout
     let bubble: BubbleView
     let imageView: NSImageView
 
-    override init(frame: NSRect) {
-        bubble = BubbleView(frame: NSRect(x: 0, y: frame.height - Self.bubbleHeight, width: Self.width, height: Self.bubbleHeight))
-        imageView = NSImageView(frame: NSRect(x: (Self.width - Self.petSize) / 2, y: 4, width: Self.petSize, height: Self.petSize))
-        super.init(frame: frame)
+    private var width: CGFloat { CGFloat(layout.width) }
+    private var petHeight: CGFloat { CGFloat(layout.petHeight) }
+
+    init(layout: PetLayout) {
+        self.layout = layout
+        let size = NSSize(width: layout.windowSize.width, height: layout.windowSize.height)
+        let w = CGFloat(layout.width), bh = CGFloat(layout.bubbleHeight), ph = CGFloat(layout.petHeight)
+        bubble = BubbleView(frame: NSRect(x: 0, y: size.height - bh, width: w, height: bh), layout: layout)
+        imageView = NSImageView(frame: NSRect(x: (w - ph) / 2, y: 4, width: ph, height: ph))
+        super.init(frame: NSRect(origin: .zero, size: size))
         wantsLayer = true
         imageView.imageScaling = .scaleProportionallyUpOrDown
         imageView.wantsLayer = true
@@ -104,22 +119,20 @@ final class PetContentView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    static var totalSize: NSSize { NSSize(width: width, height: bubbleHeight + 8 + petSize + 8) }
-
-    /// 按图片实际宽高比放进 petMaxWidth x petSize 的框，水平居中、底部对齐。
+    /// 按图片实际宽高比放进 petMaxWidth x petHeight 的框，水平居中、底部对齐。
     func setPetImage(_ image: NSImage?) {
         imageView.image = image
         let fit = image.map { fitSize(width: $0.size.width, height: $0.size.height,
-                                      maxWidth: Self.petMaxWidth, maxHeight: Self.petSize) }
-            ?? FitSize(width: Self.petSize, height: Self.petSize)
-        imageView.frame = NSRect(x: (Self.width - fit.width) / 2, y: 4, width: fit.width, height: fit.height)
+                                      maxWidth: layout.petMaxWidth, maxHeight: layout.petHeight) }
+            ?? FitSize(width: layout.petHeight, height: layout.petHeight)
+        imageView.frame = NSRect(x: (width - fit.width) / 2, y: 4, width: fit.width, height: fit.height)
     }
 
     func startBreathing() {
         guard let layer = imageView.layer else { return }
         let anim = CABasicAnimation(keyPath: "transform.translation.y")
         anim.fromValue = 0
-        anim.toValue = 6
+        anim.toValue = petHeight * 0.04
         anim.duration = 1.6
         anim.autoreverses = true
         anim.repeatCount = .infinity

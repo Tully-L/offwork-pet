@@ -44,10 +44,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: 构建界面
 
+    private var petSize: PetSizeOption { PetSizeOption.from(defaults.string(forKey: AppConfig.petSizeKey)) }
+
     private func buildPanel() {
-        let size = PetContentView.totalSize
-        panel = PetPanel(size: size)
-        content = PetContentView(frame: NSRect(origin: .zero, size: size))
+        content = PetContentView(layout: petSize.layout)
+        panel = PetPanel(size: content.frame.size)
         panel.contentView = content
         panel.moveToBottomRight()
         applyClickThrough()
@@ -77,6 +78,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(timeSubmenu(title: "下班时间", options: AppConfig.offTimeOptions,
                                  current: offTime.hhmm, action: #selector(pickOff(_:))))
         menu.addItem(.separator())
+
+        let sizeItem = NSMenuItem(title: "大小：\(petSize.title)", action: nil, keyEquivalent: "")
+        let sizeMenu = NSMenu()
+        for opt in PetSizeOption.allCases {
+            let o = NSMenuItem(title: opt.title, action: #selector(pickSize(_:)), keyEquivalent: "")
+            o.target = self
+            o.representedObject = opt.rawValue
+            o.state = opt == petSize ? .on : .off
+            sizeMenu.addItem(o)
+        }
+        sizeItem.submenu = sizeMenu
+        menu.addItem(sizeItem)
 
         let lock = NSMenuItem(title: "锁定位置（鼠标点穿）", action: #selector(toggleClickThrough), keyEquivalent: "")
         lock.target = self
@@ -125,6 +138,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func pickOff(_ sender: NSMenuItem) {
         defaults.set(sender.representedObject as? String, forKey: AppConfig.offTimeKey)
         lastState = nil
+        rebuildMenu(); tick()
+    }
+
+    @objc private func pickSize(_ sender: NSMenuItem) {
+        defaults.set(sender.representedObject as? String, forKey: AppConfig.petSizeKey)
+        content = PetContentView(layout: petSize.layout)
+        panel.contentView = content
+        panel.resize(to: content.frame.size)
+        content.startBreathing()
+        log("尺寸切换为 \(petSize.title) frame=\(panel.frame)")
         rebuildMenu(); tick()
     }
 

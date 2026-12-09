@@ -16,6 +16,7 @@ public enum AppConfig {
     public static let lunchEndKey = "lunchEnd"
     public static let sleepyEndKey = "sleepyEnd"
     public static let clickThroughKey = "clickThrough"
+    public static let petSizeKey = "petSize"
     public static let defaultLunchStart = TimeOfDay(hour: 11, minute: 30)
     public static let defaultLunchEnd = TimeOfDay(hour: 13, minute: 30)
     public static let defaultSleepyEnd = TimeOfDay(hour: 16, minute: 0)

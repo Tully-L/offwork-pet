@@ -297,6 +297,31 @@ checkEq(fitSize(width: 1024, height: 512, maxWidth: 240, maxHeight: 160), FitSiz
 checkEq(fitSize(width: 300, height: 600, maxWidth: 240, maxHeight: 160), FitSize(width: 80, height: 160), "竖图按高缩")
 checkEq(fitSize(width: 0, height: 0, maxWidth: 240, maxHeight: 160), FitSize(width: 0, height: 0), "空图不除零")
 
+// MARK: 桌宠尺寸
+checkEq(PetSizeOption.allCases.map(\.title), ["小", "中", "大"], "尺寸选项顺序")
+checkEq(PetSizeOption.from(nil), .medium, "尺寸默认中号")
+checkEq(PetSizeOption.from("small"), .small, "尺寸读取 small")
+checkEq(PetSizeOption.from("坏值"), .medium, "尺寸坏值回退中号")
+checkEq(AppConfig.petSizeKey, "petSize", "尺寸存储 key")
+let lS = PetSizeOption.small.layout, lM = PetSizeOption.medium.layout, lL = PetSizeOption.large.layout
+check(lS.petHeight < lM.petHeight && lM.petHeight < lL.petHeight, "宠物高度 小<中<大")
+check(lS.windowSize.width < lM.windowSize.width && lM.windowSize.width < lL.windowSize.width, "窗口宽度 小<中<大")
+check(lS.windowSize.height < lM.windowSize.height && lM.windowSize.height < lL.windowSize.height, "窗口高度 小<中<大")
+checkEq(lL.windowSize, PetSize(width: 280, height: 272), "大号 = 原尺寸 280x272")
+check(lM.windowSize.width * lM.windowSize.height <= 280 * 272 * 0.5, "默认中号面积不超过原来的一半")
+check(lS.compact && !lM.compact && !lL.compact, "只有小号是精简气泡")
+for o in PetSizeOption.allCases {
+    let l = o.layout
+    check(l.petMaxWidth <= l.windowSize.width, "\(o.title)号宠物最大宽不超窗口")
+    checkEq(l.windowSize.height, l.bubbleHeight + 8 + l.petHeight + 8, "\(o.title)号窗口高 = 气泡+宠物+留白")
+    check(l.headlineFont >= 12 && l.bodyFont >= 10, "\(o.title)号字号可读")
+    // 非精简气泡最多 4 行（标题 + 已下班 + 摸鱼指数 + 语录），行高按字号 1.2 倍、行距 4、上下各留 4
+    if !l.compact {
+        let need = l.headlineFont * 1.2 + 3 * l.bodyFont * 1.2 + 3 * 4 + 8
+        check(l.bubbleHeight >= need, "\(o.title)号气泡放得下 4 行（需要 \(need)）")
+    }
+}
+
 // MARK: 统计落盘
 let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("offwork-test-\(UUID().uuidString)")
 let store = StatsStore(directory: tmpDir)
